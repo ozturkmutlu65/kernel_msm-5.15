@@ -414,15 +414,21 @@ jobs:
 
             if [ -f fs/stat.c.rej ]; then
               if ! grep -q 'ksu_handle_stat' fs/stat.c; then
-                perl -0pi -e 's{(retry:\n)\t(error = user_path_at\(dfd, filename, lookup_flags, &path\);\n)}{$1#ifdef CONFIG_KSU_SUSFS\n\tfname = getname_flags(filename, lookup_flags, NULL);\n\n\tif (likely(susfs_is_current_proc_no_su()))\n\t\tgoto orig_flow;\n\n\tif (static_branch_likely(&ksu_su_compat_enabled)) {\n\t\tif (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))\n\t\t\tksu_handle_stat(&dfd, &fname, &flags);\n\t}\n\norig_flow:\n\terror = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n\tputname(fname);\n#else\n\t$2#endif\n}' fs/stat.c
+                perl -0pi -e 's{(retry:\s+)(error = user_path_at\(dfd, filename, lookup_flags, &path\);)}{$1#ifdef CONFIG_KSU_SUSFS\n\tfname = getname_flags(filename, lookup_flags, NULL);\n\n\tif (likely(susfs_is_current_proc_no_su()))\n\t\tgoto orig_flow;\n\n\tif (static_branch_likely(&ksu_su_compat_enabled)) {\n\t\tif (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))\n\t\t\tksu_handle_stat(&dfd, &fname, &flags);\n\t}\n\norig_flow:\n\terror = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n\tputname(fname);\n#else\n\t$2\n#endif}s' fs/stat.c
               fi
               if ! grep -q 'bypass_orig_flow:' fs/stat.c; then
-                perl -0pi -e 's{(\terror = vfs_getattr\(&path, stat, request_mask, flags\);\n)(\tstat->mnt_id = real_mount\(path\.mnt\)->mnt_id;\n)}{$1\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\tif (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {\n\t\tstat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);\n\t\tgoto bypass_orig_flow;\n\t}\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n$2#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nbypass_orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n}' fs/stat.c
+                perl -0pi -e 's{(error = vfs_getattr\(&path, stat, request_mask, flags\);\s+)(stat->mnt_id = real_mount\(path\.mnt\)->mnt_id;)}{$1#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\tif (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {\n\t\tstat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);\n\t\tgoto bypass_orig_flow;\n\t}\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t$2\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nbypass_orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT}s' fs/stat.c
               fi
-              grep -q 'bypass_orig_flow:' fs/stat.c || { echo "❌ fs/stat.c manual inject failed"; exit 1; }
+              if ! grep -q 'bypass_orig_flow:' fs/stat.c; then
+                echo "❌ fs/stat.c manual inject failed — showing vfs_statx area:"
+                grep -n -C 5 'vfs_getattr\|mnt_id =' fs/stat.c || true
+                echo "=== fs/stat.c.rej ==="
+                cat fs/stat.c.rej || true
+                exit 1
+              fi
               rm -f fs/stat.c.rej fs/stat.c.orig
             fi
-
+            
             if find . -name '*.rej' ! -name 'mkcompile_h.rej' | grep -q .; then
               echo "❌ Unexpected rejects remain"
               find . -name '*.rej' ! -name 'mkcompile_h.rej' | while read -r r; do
